@@ -1,0 +1,82 @@
+接口  AddTwoNum.msg ：
+  
+int32 num1
+int32 num2
+ 
+发布端  publisher_add.py  
+   
+import rclpy
+from rclpy.node import Node
+from my_msg_pkg.msg import AddTwoNum
+
+
+class AddPublisher(Node):
+    def __init__(self):
+        super().__init__('add_publisher')
+        self.publisher_ = self.create_publisher(AddTwoNum, 'add_topic', 10)
+        self.timer = self.create_timer(1.0, self.timer_callback)
+        self.i = 0
+
+    def timer_callback(self):
+        msg = AddTwoNum()
+        msg.num1 = self.i
+        msg.num2 = self.i + 1
+        self.publisher_.publish(msg)
+        self.get_logger().info(f'发布: {msg.num1} + {msg.num2}')
+        self.i += 1
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = AddPublisher()
+    rclpy.spin(node)
+    rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
+ 
+ 
+订阅端  subscriber_add.py  
+类  AddSubscriber(Node) ，节点名  add_subscriber 。
+   
+import rclpy
+from rclpy.node import Node
+from my_msg_pkg.msg import AddTwoNum
+
+
+class AddSubscriber(Node):
+    def __init__(self):
+        super().__init__('add_subscriber')
+        self.subscription = self.create_subscription(
+            AddTwoNum,
+            'add_topic',
+            self.listener_callback,
+            10,
+        )
+
+    def listener_callback(self, msg):
+        result = msg.num1 + msg.num2
+        self.get_logger().info(
+            f'收到: {msg.num1} + {msg.num2} = {result}'
+        )
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = AddSubscriber()
+    rclpy.spin(node)
+    rclpy.shutdown()
+
+
+if __name__ == '__main__':
+main()
+
+
+
+运行：
+   
+终端 1
+ros2 run my_py_pkg subscriber_add
+终端 2
+ros2 run my_py_pkg publisher_add
