@@ -1,0 +1,284 @@
+1.  CountUp.action 
+ 
+ 
+msg
+  
+# Goal：客户端要求数到的目标值
+int32 target
+---
+# Result：任务结束时的最终计数
+int32 final_count
+---
+# Feedback：执行过程中的当前计数
+int32 current_count
+ ---
+ 
+服务端
+   
+import time
+
+import rclpy
+from rclpy.node import Node
+from rclpy.action import ActionServer
+
+from my_msg_pkg.action import CountUp
+
+
+class CountUpServer(Node):
+    def __init__(self):
+        super().__init__('count_up_server')
+        self._action_server = ActionServer(
+            self,
+            CountUp,
+            '/count_up',
+            self.execute_callback,
+        )
+        self.get_logger().info('CountUp 服务端已启动，等待目标...')
+
+    def execute_callback(self, goal_handle):
+        target = goal_handle.request.target
+        feedback = CountUp.Feedback()
+        result = CountUp.Result()
+
+        if target <= 0:
+            self.get_logger().warn(f'收到非法目标 target={target}，中止任务')
+            result.final_count = 0
+            goal_handle.abort()
+            return result
+
+        self.get_logger().info(f'开始计数，目标 target={target}')
+        count = 0
+
+        while count < target:
+            if goal_handle.is_cancel_requested:
+                self.get_logger().info(f'收到取消请求，当前计数为 {count}')
+                result.final_count = count
+                goal_handle.canceled()
+                return result
+
+            count += 1
+            feedback.current_count = count
+            self.get_logger().info(f'发布反馈：current_count = {count}')
+            goal_handle.publish_feedback(feedback)
+            time.sleep(1.0)
+
+        result.final_count = count
+        self.get_logger().info(f'计数完成，final_count = {count}')
+        goal_handle.succeed()
+        return result
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = CountUpServer()
+    rclpy.spin(node)
+    rclpy.shutdown()
+
+
+if __name__ == '__main__':
+    main()
+ 
+ 
+客户端
+    
+import sys
+
+import rclpy
+from rclpy.node import Node
+from rclpy.action import ActionClient
+
+from my_msg_pkg.action import CountUp
+
+
+class CountUpClient(Node):
+    def __init__(self):
+        super().__init__('count_up_client')
+        self._action_client = ActionClient(self, CountUp, '/count_up')
+        self.feedback_count = 0
+        self.goal_handle = None
+        self.target = None
+
+    def send_goal(self, target):
+        self.target = target
+        goal_msg = CountUp.Goal()
+        goal_msg.target = target
+
+        self.get_logger().info(f'等待 Action 服务端...')
+        self._action_client.wait_for_server()
+
+        self.get_logger().info(f'发送目标：target = {target}')
+        send_goal_future = self._action_client.send_goal_async(
+            goal_msg,
+            feedback_callback=self.feedback_callback,
+        )
+        send_goal_future.add_done_callback(self.goal_response_callback)
+
+    def goal_response_callback(self, future):
+        goal_handle = future.result()
+
+        if not goal_handle.accepted:
+            self.get_logger().info('目标被服务端拒绝')
+            rclpy.shutdown()
+            return
+
+        self.get_logger().info('目标已被服务端接受')
+        self.goal_handle = goal_handle
+
+        result_future = goal_handle.get_result_async()
+        result_future.add_done_callback(self.result_callback)
+
+    def feedback_callback(self, feedback_msg):
+        current = feedback_msg.feedback.current_count
+        self.feedback_count += 1
+        self.get_logger().info(
+            f'收到第 {self.feedback_count} 次反馈：current_count = {current}'
+        )
+
+
+        if self.target == 10 and self.feedback_count == 3:
+            if self.goal_handle is not None:
+                self.get_logger().info('收到第 3 次反馈，发送取消请求')
+                cancel_future = self.goal_handle.cancel_goal_async()
+                cancel_future.add_done_callback(self.cancel_done_callback)
+
+    def cancel_done_callback(self, future):
+        self.get_logger().info('取消请求已发送，等待最终结果...')
+
+    def result_callback(self, future):
+        result = future.result().result
+        status = future.result().status
+
+        # action_msgs/msg/GoalStatus：4 表示 STATUS_CANCELED
+        if status == 4:
+            self.get_logger().info(
+                f'任务已取消 CANCELED，实际 final_count = {result.final_count}'
+            )
+        else:
+            self.get_logger().info(
+                f'任务成功 SUCCEEDED，final_count = {result.final_count}'
+            )
+
+        rclpy.shutdown()
+
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = CountUpClient()
+
+    if len(sys.argv) != 2:
+        print('用法：ros2 run my_py_pkg count_up_client <target>')
+        print('例如：ros2 run my_py_pkg count_up_client 5')
+        rclpy.shutdown()
+        return
+
+    target = int(sys.argv[1])
+    node.send_goal(target)
+    rclpy.spin(node)
+
+
+if __name__ == '__main__':
+    main()
+ 
+
+ 
+setup.py  
+ 
+  
+from setuptools import setup
+
+package_name = 'my_py_pkg'
+
+setup(
+    name=package_name,
+    version='0.0.0',
+    packages=[package_name],
+    data_files=[
+        ('share/ament_index/resource_index/packages',
+            ['resource/' + package_name]),
+        ('share/' + package_name, ['package.xml']),
+    ],
+    install_requires=['setuptools'],
+    zip_safe=True,
+    maintainer='honey',
+    maintainer_email='honey@todo.todo',
+    description='TODO: Package description',
+    license='Apache-2.0',
+    tests_require=['pytest'],
+    entry_points={
+        'console_scripts': [
+            'publisher_add = my_py_pkg.publisher_add:main',
+            'subscriber_add = my_py_pkg.subscriber_add:main',
+            'count_up_server = my_py_pkg.count_up_server:main',
+            'count_up_client = my_py_pkg.count_up_client:main',
+        ],
+    },
+)
+ 
+ 
+setup.cfg 
+ 
+ 
+ini
+  
+[develop]
+script_dir=$base/lib/my_py_pkg
+
+[install]
+install_scripts=$base/lib/my_py_pkg
+ 
+ 
+package.xml 
+ 
+ 
+xml
+  
+<exec_depend>rclpy</exec_depend>
+<exec_depend>my_msg_pkg</exec_depend>
+<exec_depend>action_msgs</exec_depend>
+ 
+ 
+ 
+xml
+  
+<build_depend>rosidl_default_generators</build_depend>
+<exec_depend>rosidl_default_runtime</exec_depend>
+<exec_depend>action_msgs</exec_depend>
+<member_of_group>rosidl_interface_packages</member_of_group>
+ 
+ 
+CMakeLists.txt 
+ 
+在  my_msg_pkg/CMakeLists.txt  中， ament_package()  之前注册接口：
+ 
+cmake
+  
+rosidl_generate_interfaces(${PROJECT_NAME}
+  "msg/AddTwoNum.msg"
+  "action/CountUp.action"
+  DEPENDENCIES action_msgs
+)
+ 
+ 
+编译和运行
+ 
+  
+cd ~/ros_ws
+source /opt/ros/humble/setup.bash
+
+colcon build --packages-select my_msg_pkg
+colcon build --packages-select my_py_pkg
+source install/setup.bash
+ 
+ 
+终端 1：
+   
+ros2 run my_py_pkg count_up_server
+ 
+ 
+终端 2  
+  
+ros2 run my_py_pkg count_up_client 5
+ros2 run my_py_pkg count_up_client 0
+ros2 run my_py_pkg count_up_client 10
+ 
+ 
